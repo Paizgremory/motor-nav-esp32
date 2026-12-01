@@ -651,7 +651,7 @@ static volatile uint8_t stMore = 0;                                // jumlah not
 static uint8_t notifMore = 0;
 static bool notifHasIcon = false, notifDrive = false;   // notifDrive: mode berkendara (singkat, 1 halaman)
 static char ntLines[NT_LINES][16];
-static int  ntNL = 0, ntPages = 1;
+static int  ntNL = 0;                                               // v22.44: ntPages dihapus (lembar ringkas, tdk ada paging lagi)
 static uint32_t notifDur = 8000;
 bool     callActive = false;
 uint32_t callStart = 0, lastCallFrame = 0;
@@ -3813,6 +3813,9 @@ void drawEnvelope(uint32_t t, float in, float out) {
   if (open <= 0.0f) cTri(x0 + 2, y0 + 2, x0 + w - 2, y0 + 2, cx, cy + 6, dim);
 }
 
+#define NT_SHEET_H   104                                            // v22.44: tinggi maks "lembar" notifikasi dari bawah (bottom-sheet, bukan full-layar lagi)
+#define NT_SHEET_Y0  (240 - NT_SHEET_H)                              // y tetap: batas atas zona notifikasi (136)
+
 void startNotif() {
   if (stValid) {                                                   // dari aplikasi MotorNav
     strlcpy(notifApp, stApp, sizeof(notifApp));
@@ -3824,23 +3827,16 @@ void startNotif() {
     notifMore = stMore;
     stValid = false;
   } else { notifHasIcon = false; notifDrive = false; notifMore = 0; }
-  if (notifDrive) {                                                // mode berkendara: 1 halaman saja, 4,5 dtk, bunyi pendek
-    ntNL = wrapText(notifMsg, ntLines, NT_ROWS, NT_W);
-    ntPages = 1;
-    notifDur = 4500;
-  } else {
-    ntNL = wrapText(notifMsg, ntLines, NT_LINES, NT_W);
-    ntPages = max(1, (ntNL + NT_ROWS - 1) / NT_ROWS);
-    notifDur = constrain(1800UL + ntPages * NT_PAGE_MS, 7000UL, 26000UL);   // makin panjang pesan makin lama tampil
-  }
+  ntNL = wrapText(notifMsg, ntLines, 2, NT_W);                      // v22.44: lembar ringkas -> cukup 2 baris pesan, tanpa paging lagi
+  notifDur = notifDrive ? 4500 : 6000;                              // v22.44: durasi tetap (dulu tergantung jumlah halaman, sekarang tak ada halaman)
   notifStyle = pickNotifStyle();
   if (notifDrive) buzz(1, 60, 0); else buzz(2, 70, 80);
-  irisClose();
   notifActive = true;
   notifStart = millis();
   lastNotifRing = -1;
   lastNotifFrame = 0;
-  gfx->fillScreen(COL_BG);
+  // v22.44: SENGAJA tidak ada irisClose()/fillScreen() lagi di sini - layar di belakang (wajah/standby/dsb)
+  // tetap utuh kelihatan, cuma zona bawah (NT_SHEET_Y0..240) yang dianimasikan naik/turun (lihat updateNotif()).
 }
 
 void endNotif() {
@@ -3850,8 +3846,19 @@ void endNotif() {
   pendingFade = true;
   lastSig = "";              // paksa gambar ulang halaman
   lastFaceKey = -1;
-  gfx->fillScreen(COL_BG);
+  gfx->fillScreen(COL_BG);   // v22.44: baru DI SINI (setelah lembar selesai turun) layar penuh dibersihkan utk halaman berikutnya
   if (standby) { drawRing(1.0f, faceConnected ? COL_GREEN : COL_RED); resetStandbyFx(); }
+}
+
+// v22.44: versi kecil (24x24, downscale sederhana dari iconBuf 48x48) khusus kartu notifikasi bottom-sheet
+static void drawNotifIconSmall(int x0, int y0, float fade) {
+  for (int j = 0; j < 24; j++)
+    for (int i = 0; i < 24; i++) {
+      uint16_t c = iconBuf[(j * 2) * ICON_W + (i * 2)];
+      if (!c) continue;
+      if (fade < 1.0f) c = mix565(COL_CHIP, c, fade);
+      cv->drawPixel(x0 + i - OX, y0 + j - OY, c);
+    }
 }
 
 static void cTextCenterAt(const char *s, int cx, int y, uint8_t size, uint16_t col) {   // teks rata tengah di x tertentu
@@ -3864,17 +3871,6 @@ static void cTextCenterAt(const char *s, int cx, int y, uint8_t size, uint16_t c
   cv->print(s);
 }
 
-// Logo aplikasi 48x48 (piksel 0x0000 = transparan), memudar bersama layar
-static void drawNotifIcon(int x0, int y0, float fade) {
-  for (int j = 0; j < ICON_W; j++)
-    for (int i = 0; i < ICON_W; i++) {
-      uint16_t c = iconBuf[j * ICON_W + i];
-      if (!c) continue;
-      if (fade < 1.0f) c = mix565(COL_BG, c, fade);
-      cv->drawPixel(x0 + i - OX, y0 + j - OY, c);
-    }
-}
-
 void updateNotif() {
   uint32_t now = millis();
   uint32_t t = now - notifStart;
@@ -3882,58 +3878,48 @@ void updateNotif() {
   if (now - lastNotifFrame < FRAME_MS) return;
   lastNotifFrame = now;
 
-  long rk = t / 100;                                                 // cincin oranye berputar (~10x/detik)
+  long rk = t / 100;                                                 // cincin oranye berputar (~10x/detik) - tetap di tepi layar penuh
   if (rk != lastNotifRing) {
     lastNotifRing = rk;
     drawRing((t % 1000) / 1000.0f, COL_ORANGE);
   }
   if (!canvasOK) return;
 
-  float in = constrain(t / 380.0f, 0.0f, 1.0f);
-  float out = constrain((notifDur - t) / 350.0f, 0.0f, 1.0f);
-  float x = in - 1.0f;
-  float sc = 1.0f + 2.70158f * x * x * x + 1.70158f * x * x;         // muncul membal (easeOutBack)
-  float tf = min(constrain((t - 120.0f) / 280.0f, 0.0f, 1.0f), out);  // teks fade masuk/keluar
-  int pg = min(ntPages - 1, (int)(t / NT_PAGE_MS));                  // halaman pesan yang tampil
-  uint32_t pt = t - (uint32_t)pg * NT_PAGE_MS;
-  float pf = 1.0f;                                                   // fade antar halaman
-  if (pg > 0) pf = constrain(pt / 220.0f, 0.0f, 1.0f);
-  if (pg < ntPages - 1) pf = min(pf, constrain((NT_PAGE_MS - pt) / 220.0f, 0.0f, 1.0f));
+  // v22.44: lembar naik dari bawah (~300ms, ease-out tanpa mantul - supaya tak pernah "kelebihan tinggi"
+  // dari zona yg dibersihkan tiap frame), bertahan, lalu turun ~300ms sebelum notifDur habis.
+  float slideIn  = constrain(t / 300.0f, 0.0f, 1.0f);
+  float ei = 1.0f - slideIn; float ease = 1.0f - ei * ei * ei;        // cubic ease-out
+  float slideOut = constrain((notifDur - t) / 300.0f, 0.0f, 1.0f);
+  float h = NT_SHEET_H * min(ease, slideOut);                         // tinggi lembar saat ini (px), 0..NT_SHEET_H
+  float tf = min(constrain((t - 120.0f) / 200.0f, 0.0f, 1.0f), slideOut);  // fade isi kartu (ikon/teks)
 
   useClip(2);
-  cvClearAll();
-  for (int k = 0; k < 3; k++) {                                      // gelombang melebar dari logo
-    float ph = fmodf(t / 1500.0f + k / 3.0f, 1.0f);
-    cv->drawCircle(120 - OX, 42 - OY, 27 + (int)(ph * 24.0f), mix565(COL_BG, COL_ORANGE, (1.0f - ph) * 0.5f * out * in));
-  }
-  cCircle(120, 42, (int)(28 * sc), mix565(COL_BG, COL_CHIP, out));  // alas bulat logo
-  if (notifHasIcon) {
-    if (in > 0.5f) drawNotifIcon(120 - ICON_W / 2, 42 - ICON_W / 2, out);
-  } else if (in > 0.5f) {                                            // tanpa logo: huruf pertama nama aplikasi
-    char lt[2] = {(char)toupper(notifApp[0] ? notifApp[0] : '!'), 0};
-    cTextCenter(lt, 30, 3, mix565(COL_BG, COL_ORANGE, out));
-  }
-
-  if (notifMore > 0 && in > 0.5f) {                                  // lencana "+N": masih ada notifikasi menunggu
-    char bdg[4] = {'+', (char)('0' + notifMore), 0, 0};
-    cCircle(148, 24, 10, mix565(COL_BG, COL_ORANGE, tf));
-    cTextCenterAt(bdg, 148, 20, 1, mix565(COL_BG, COL_BG, 1.0f));
-  }
-  String app = clip(String(notifApp[0] ? notifApp : "Notifikasi"), 24);       // nama aplikasi
-  cChipText(app, 73, 1, mix565(COL_BG, COL_ORANGE, tf), mix565(COL_BG, COL_CHIP, tf));
-  uint16_t ct = mix565(COL_BG, COL_TEXT, tf);
-  if (strlen(notifTitle) > 16) cTextCenter(clip(String(notifTitle), 32).c_str(), 94, 1, ct);   // judul panjang: huruf kecil
-  else if (notifTitle[0]) cTextCenter(notifTitle, 90, 2, ct);                                   // pengirim / judul (besar)
-  uint16_t cb = mix565(COL_BG, COL_TEXT, min(tf, pf));
-  for (int i = 0; i < NT_ROWS; i++) {                                // isi pesan: ukuran 2, 4 baris per halaman
-    int li = pg * NT_ROWS + i;
-    if (li >= ntNL) break;
-    cTextCenter(ntLines[li], 113 + i * 20, 2, cb);
-  }
-  if (ntPages > 1) {                                                 // titik penanda halaman
-    int x0 = 120 - (ntPages - 1) * 6;
-    for (int i = 0; i < ntPages; i++)
-      cCircle(x0 + i * 12, 198, (i == pg) ? 3 : 2, mix565(COL_BG, (i == pg) ? COL_ORANGE : COL_DIM, tf));
+  cv->fillRect(0 - OX, NT_SHEET_Y0 - OY, 240, NT_SHEET_H, COL_BG);    // bersihkan zona notifikasi SAJA (bukan seluruh kanvas) - sisa layar di atasnya tetap utuh
+  if (h > 1.0f) {
+    int sy = 240 - (int)h;                                            // y atas kartu saat ini
+    cRRect(0, sy, 240, (int)h + 24, 20, COL_CHIP);                    // kartu (lebih 24px ke bawah shg sudut bawah tak kelihatan ganjil, toh terpotong layar bundar)
+    if (tf > 0.01f) {
+      int ay = sy + 22;                                               // pusat avatar/ikon kecil
+      if (notifHasIcon) drawNotifIconSmall(34 - 12, ay - 12, tf);
+      else cCircle(34, ay, 14, mix565(COL_CHIP, COL_ORANGE, tf * 0.35f));
+      if (!notifHasIcon) { char lt[2] = {(char)toupper(notifApp[0] ? notifApp[0] : '!'), 0}; cTextCenterAt(lt, 34, ay - 8, 1, mix565(COL_CHIP, COL_ORANGE, tf)); }
+      String app = clip(String(notifApp[0] ? notifApp : "Notifikasi"), 16);
+      cv->setTextSize(1); cv->setTextColor(mix565(COL_CHIP, COL_ORANGE, tf));
+      cv->setCursor(56 - OX, sy + 16 - OY); cv->print(app);
+      if (notifMore > 0) {                                            // lencana "+N": masih ada notifikasi menunggu
+        char bdg[4] = {'+', (char)('0' + notifMore), 0, 0};
+        cCircle(214, sy + 16, 10, mix565(COL_CHIP, COL_ORANGE, tf));
+        cTextCenterAt(bdg, 214, sy + 12, 1, mix565(COL_CHIP, COL_CHIP, 1.0f));
+      }
+      // v22.44b: judul & isi pesan di-tengahkan (bukan rata kiri lagi) - layar BUNDAR makin ke bawah makin
+      // sempit, teks rata-kiri yg mulai dari x=16 ketemu lengkungan layar & jadi kepotong/ketutup bezel.
+      // Di-tengahkan (cTextCenter, selalu x=120) otomatis aman di lebar berapa pun selama teksnya sendiri
+      // tidak lebih lebar dari tali-busur layar di baris itu (sudah dijaga lewat clip() ke 14/16 huruf).
+      uint16_t ct = mix565(COL_CHIP, COL_TEXT, tf);
+      if (notifTitle[0]) cTextCenter(clip(String(notifTitle), 14).c_str(), sy + 38, 2, ct);
+      uint16_t cb = mix565(COL_CHIP, COL_DIM, tf);
+      for (int i = 0; i < ntNL && i < 2; i++) cTextCenter(ntLines[i], sy + 64 + i * 16, 1, cb);
+    }
   }
   useClip(0);
   present();
