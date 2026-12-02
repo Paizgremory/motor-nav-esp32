@@ -7,8 +7,13 @@
 # partisi cadangan lewat esp_partition_find_first(..., ESP_PARTITION_SUBTYPE_DATA_SPIFFS, NULL), jadi kalau
 # wplib dikasih subtype spiffs juga, dia bisa ketemu/ketuker jadi partisi yang sama dan merusak isi LittleFS.
 # LittleFS.begin() sendiri mencari lewat NAMA partisi ("wplib"), subtype APAPUN, jadi tetap ketemu normal.
-# Total persis 4 MB (4.194.304 byte), tidak ada ruang kosong tersisa.
-# Name,     Type,  SubType, Offset,     Size,      Flags
-nvs,        data,  nvs,     0x9000,     0x5000,
-app0,       app,   factory, 0x10000,    0x1E0000,
-wplib,      data,  0x41,    0x1F0000,   0x210000,
+# v22.44: tambah partisi "coredump" 64 KB (diambil dari jatah wplib) - kalau firmware crash, detailnya
+# (baris penyebab, backtrace) otomatis tersimpan di sini oleh framework ESP-IDF sendiri (bukan kode kita),
+# lalu tercetak di Serial pas BOOT BERIKUTNYA. Tanpa ini, pesannya cuma "No core dump partition found!"
+# dan detail crash-nya hilang - persis yang terjadi sebelum patch ini.
+# Total tetap persis 4 MB (4.194.304 byte), tidak ada ruang kosong tersisa.
+# Name,     Type,  SubType,  Offset,     Size,      Flags
+nvs,        data,  nvs,      0x9000,     0x5000,
+app0,       app,   factory,  0x10000,    0x1E0000,
+wplib,      data,  0x41,     0x1F0000,   0x200000,
+coredump,   data,  coredump, 0x3F0000,   0x10000,
