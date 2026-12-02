@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - name: esp32-devkit
-            fqbn: "esp32:esp32:esp32:PartitionScheme=default"
+            fqbn: "esp32:esp32:esp32:PartitionScheme=custom"
           - name: esp32c3-super-mini
-            fqbn: "esp32:esp32:esp32c3:PartitionScheme=default,CDCOnBoot=cdc"
+            fqbn: "esp32:esp32:esp32c3:PartitionScheme=custom,CDCOnBoot=cdc"
 
     steps:
       - name: Checkout repo
@@ -38,8 +38,10 @@ jobs:
             - motor_nav_esp32_v22
           cli-compile-flags: |
             - --export-binaries
-            - --build-property
-            - upload.maximum_size=1703936
+            # v22.44: upload.maximum_size dihapus - angka 1703936 itu dari ukuran slot app LAMA
+            # (dual-OTA, 0x1A0000 byte), sudah tidak relevan sejak partitions.csv diganti (OTA dihapus
+            # di C3, app0 sekarang 0x1E0000 byte). Dengan PartitionScheme=custom, arduino-cli otomatis
+            # baca batas ukuran dari partitions.csv itu sendiri, jadi tidak perlu di-override manual lagi.
           enable-deltas-report: false
           verbose: true
 
