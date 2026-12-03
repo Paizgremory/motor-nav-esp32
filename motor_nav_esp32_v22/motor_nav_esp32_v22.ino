@@ -1,359 +1,10 @@
-/*
-  v22.37: MENU LCD -> MODE UPLOAD WIFI LANGSUNG (juga di ESP32-C3). Di Pengaturan, item WALLPAPER dan ANIMASI BOOT: pada board tanpa microSD (C3)
-  TAHAN sensor = langsung masuk mode WiFi (BLE dimatikan, ESP32 membuat WiFi "MotorNav", sandi motornav1234, alamat 192.168.4.1; layar menampilkan
-  judul UPLOAD WALLPAPER / UPLOAD ANIM BOOT). Item UPLOAD WIFI kini tampil di semua board. Berkas ditulis ke partisi flash (foto 115 KB -> spiffs,
-  animasi boot -> bootanim); yang tidak muat ditolak "TIDAK MUAT". Tahan sensor 1,2 dtk = batal; selesai/batal = restart otomatis.
-  Board dengan microSD: perilaku lama tetap (TAHAN = ganti slot; upload lewat item UPLOAD WIFI). Aplikasi: opsi "Kirim lewat WiFi" (Nav160/MotorNav v3.21).
-*/
-
-/*
-  v22.36: EFEK GETAR JALAN (GIMMICK, TANPA SENSOR FISIK). Pengaturan ke-13 (cfg[12], 0/1, default 0/mati) dari aplikasi:
-  bila nyala, wajah standby (mode 0 saja, bukan foto/video) ikut bergoyang kecil mengikuti guncangan jalan, dibaca dari
-  akselerometer HP (bukan MPU6050 -- sudah dicabut di v22.35) lewat paket BLE baru [0xFF][0x34][intensitas u8 0..255],
-  dikirim aplikasi MotorNav ~15x/dtk saat navigasi & fitur ini dinyalakan. Goyangan meluruh otomatis (~0,6 dtk) bila
-  paket berhenti datang (HP diam/terkunci/BLE putus) sehingga wajah selalu kembali tenang. Paket [0xFF][0x28] kini
-  boleh 13 byte (v0..v12); ukuran lama tetap diterima, cfg[12] default 0 bila tidak dikirim.
-
-  v22.35: MODUL MPU6050 (SUDUT MIRING) DAN VOLTASE AKI DIHAPUS SELURUHNYA. Sensor MPU6050 (I2C) dan pembagi tegangan
-  aki 12V tidak lagi dipakai/dibaca; tidak ada lagi baris "AKI x.xV" di standby wajah, tidak ada lagi putaran tampilan
-  mengikuti kemiringan motor (TAHAN 1,5 dtk di halaman Navigasi untuk nol-kan SUDAH DIHAPUS), dan nilai nol-kalibrasi
-  "toff" di NVS tidak dipakai lagi. Kanvas penuh (TILT_UI, ~115 KB RAM) TETAP ADA karena dipakai standby mode 1
-  (foto/video latar), wajah, notifikasi, dan game -- hanya bagian yang membaca MPU6050 dan memutar tampilan sesuai
-  sudut yang dibuang; uiAngle sekarang selalu 0 (tampilan selalu tegak). Pin PIN_BATT, PIN_SDA, PIN_SCL serta define
-  BATT_ENABLED/BATT_R1/BATT_R2/BATT_CAL/MPU_ADDR/TILT_AXIS/TILT_SIGN/TILT_ALPHA/TILT_UI_SIGN/TILT_MAX_DEG dihapus;
-  <Wire.h> tidak lagi disertakan. Wiring MPU6050 dan pembagi tegangan aki dihapus dari komentar wiring di atas.
-  Tidak ada paket BLE atau tampilan aplikasi Android yang berkaitan dengan dua modul ini (sudah tidak ada sejak v19).
-
-  v22.34: TEMA VISUALIZER "API". Pengaturan ke-12 (cfg[11], 0/1) dari aplikasi: 0 = batang visualizer pelangi (lama, warna
-  berputar mengikuti sudut), 1 = batang visualizer api (gradien merah tua -> oranye -> kuning, mengikuti TINGGI tiap batang,
-  bukan sudut). Cincin pelangi di tepi layar standby TIDAK berubah, tetap pelangi berputar seperti biasa. Paket [0xFF][0x28]
-  kini boleh 12 byte (v0..v11); ukuran lama (10/11 byte) tetap diterima, cfg[11] default 0 bila tidak dikirim.
-
-  v22.33: KENDALI MOTOR DARI HP. Modul relay 2 channel: IN1 = kunci kontak (GPIO32; C3: GPIO1), IN2 = starter (GPIO33; C3: GPIO20). Starter ditekan 2 dtk lalu lepas otomatis
-  (timer perangkat keras, batas keras 3 dtk, hanya bila kunci kontak ON, jeda 4 dtk antar starter, lepas seketika bila Bluetooth putus). Perintah dilindungi kode 6 karakter
-  (RLY_PIN_CODE di bawah, 6 karakter). BLE baru: [0xFF][0x30][on][kode 6 char] kunci kontak, [0xFF][0x31][ms u16][PIN] starter, [0xFF][0x32][0] status (notify 0xE5).
-  Lupa kode: [0xFF][0x33][kode baru 6 angka] mengganti kode tanpa kode lama (aplikasi mengirimnya setelah OTP email benar), hanya diterima 2 menit pertama setelah ESP32 menyala; kode tersimpan di NVS.
-  Restart perangkat lunak (OTA/crash) saat kunci kontak ON: kunci kontak dinyalakan lagi otomatis. Aki dicabut/dipasang: mulai OFF.
-
-  v22.32: PAKET ESP32-C3 SUPER MINI. Kode tetap satu untuk ESP32 biasa dan C3 (pin dipilih otomatis lewat CONFIG_IDF_TARGET_ESP32C3), tetapi build/CI/README kini untuk C3.
-  Perubahan perilaku di C3 (tanpa microSD, tanpa WiFi upload): item menu LCD "UPLOAD WIFI" DISEMBUNYIKAN (sebelumnya tampil tetapi tidak berbuat apa-apa).
-  Wiring C3 (layar GC9A01 7 pin tanpa BL): SCL=GPIO4, SDA=GPIO6, CS=GPIO7, DC=GPIO3, RST=GPIO2, TP223 OUT=GPIO5;
-  buzzer GPIO10. Board: "ESP32C3 Dev Module" atau "Nologo ESP32C3 Super Mini", USB CDC On Boot: Enabled, flash 4 MB.
-  Partisi: partitions.csv yang ikut (sama dengan v22.31, 4 MB, muat di C3). Flash pertama lewat USB di alamat 0x0 memakai berkas .merged.bin; setelah itu OTA lewat aplikasi.
-
-  v22.31: UPDATE FIRMWARE (OTA) LEWAT BLUETOOTH dari aplikasi MotorNav (v3.27+): halaman Layar > "Update firmware (OTA Bluetooth)". Aplikasi mengirim berkas .bin
-  hasil Sketch > Export Compiled Binary (yang BERAKHIRAN .ino.bin, BUKAN .bootloader / .partitions / .merged.bin) ke slot program yang tidak sedang dipakai
-  (app0 <-> app1 bergantian). ESP32 memeriksa CRC-32 dan keabsahan citra (esp_ota_end), baru berpindah slot lalu restart sendiri. Bila citra rusak / terputus
-  di tengah jalan, program lama tetap utuh dan jalan seperti biasa.
-  BLE baru: [0xFF][0x2A][ukuran u32] mulai (status 1 bersiap -> 2 siap), [0xFF][0x2B][offset u32][data...] isi, [0xFF][0x2C][crc32 u32] selesai (status 4 sukses lalu
-  restart 2,5 dtk kemudian, 5 gagal), [0xFF][0x2D] minta info (dibalas notify 0xE4: [0xE4][bendera][slot maks u32][teks versi]; bendera bit0 = OTA tersedia),
-  [0xFF][0x2E] batalkan. Status dibaca dari karakteristik yang sama dengan upload wallpaper (2 siap, 3 menerima, 4 sukses, 5 gagal).
-  PARTISI BERUBAH (WAJIB flash lewat KABEL USB sekali ini, tidak bisa lewat OTA): dua slot program app0 + app1 @ 1,625 MB (0x1A0000), foto 192 KB, animasi boot flash 512 KB
-  (alamat tetap 0x380000). Cek "Sketch uses ... bytes": harus di bawah 1703936. Bila lebih, pakai partitions_app_besar.csv (ganti nama jadi partitions.csv): 2 x 1,875 MB,
-  tanpa partisi animasi boot flash (animasi boot hanya dari SD). Setelah itu tiap update cukup dari aplikasi, tanpa kabel.
-
-  v22.30: PERPUSTAKAAN ANIMASI BOOT (slot, seperti wallpaper). Tiap animasi boot = satu berkas /boot/bNNNNN.mnv (NNNNN = nomor slot 1..65535, video
-  "MNVIDEO2/3"). Banyak animasi bisa tersimpan sekaligus; yang aktif disimpan di NVS (kunci btsel), slot 0 = TANPA ANIMASI.
-  /bootanim.mnv lama otomatis dipindah ke /boot/ (slot 65001) dan menjadi animasi aktif. Dengan SD terpasang, partisi flash "bootanim" tidak dipakai lagi
-  (tanpa SD tetap dipakai seperti dulu).
-  MENU LCD: Pengaturan > ANIMASI BOOT (di bawah WALLPAPER): tampil nomor/jumlah + durasi; TAHAN = animasi berikutnya (urutan: TANPA ANIMASI, lalu semua berkas).
-  BLE baru: [0xFF][0x1B][ukuran u32][slot u16] upload animasi boot ke slot (otomatis jadi aktif), [0xFF][0x1C] minta daftar (dibalas notify 0xE3, format sama
-  dengan 0xE2), [0xFF][0x1D][slot u16] pilih (0 = tanpa animasi), [0xFF][0x1E][slot u16] hapus berkas. Upload WiFi: POST /up?tgt=1&crc=..&slot=N.
-  Partisi TIDAK berubah dari v22.29.
-
-  v22.29: (1) BATAS UPLOAD DINAIKKAN: SD_MAX_UP 256 MB -> 1800 MB (kartu 2 GB; file FAT32 maks 4 GB). Aplikasi: wallpaper 512 MB, animasi boot 128 MB.
-  (2) PERPUSTAKAAN WALLPAPER DI SD: tiap wallpaper (FOTO atau VIDEO) = satu berkas /wp/wNNNNN.mnv (NNNNN = nomor slot 1..65535). Banyak wallpaper bisa
-  tersimpan sekaligus; yang aktif disimpan di NVS (kunci wpsel). Foto yang dipilih disalin otomatis ke partisi flash kecil (dipakai langsung dari flash,
-  tanpa RAM tambahan); video diputar langsung dari SD. /wallpaper.mnv lama otomatis dipindah ke /wp/ saat boot dan menjadi wallpaper aktif.
-  (3) MENU LCD: Pengaturan > WALLPAPER: tampil nomor/jumlah + jenis; TAHAN = ganti ke wallpaper berikutnya (urutan: BAWAAN, lalu semua berkas di SD).
-  (4) BLE baru: [0xFF][0x15][ukuran u32][slot u16] upload ke slot (otomatis jadi aktif bila berhasil), [0xFF][0x18] minta daftar (dibalas notify 0xE2),
-  [0xFF][0x19][slot u16] pilih wallpaper (0 = bawaan), [0xFF][0x1A][slot u16] hapus berkas. Upload WiFi: POST /up?tgt=0&crc=..&slot=N.
-  Partisi TIDAK berubah dari v22.28 (tak perlu flash partisi ulang bila sudah v22.28, tetap disarankan flash penuh).
-
-  v22.28: (1) FPS sampai 60 (header & firmware menerima 1-60; kecepatan nyata dibatasi dekoder JPEG ESP32, frame yang tak terkejar dilewati otomatis).
-  (2) Format video baru "MNVIDEO3" (khusus SD): tabel frame sebesar jumlah frame (sampai 65535 frame), jadi durasi tidak lagi dibatasi 900 frame.
-  Tabel dibaca bertahap dari SD (jendela 128 frame), bukan dimuat penuh ke RAM. "MNVIDEO2" tetap dibaca. (3) Batas upload 256 MB.
-  (4) UPLOAD WIFI: Pengaturan > UPLOAD WIFI. BLE dimatikan, ESP32 membuat WiFi sendiri (SSID MotorNav, sandi motornav1234, alamat 192.168.4.1),
-  aplikasi mengirim file lewat HTTP langsung ke SD (~10x lebih cepat dari BLE). Selesai/batal (tahan sensor 1,2 dtk) = ESP32 restart.
-  (5) PARTISI BERUBAH: program 1,94 MB (0x1F0000, karena library WiFi menambah ukuran), wallpaper flash 1,5 MB, animasi boot 512 KB. WAJIB flash ulang penuh.
-
-  v22.27: MICROSD (modul SPI 6 pin, ESP32 biasa). Video wallpaper dan animasi boot disimpan di kartu microSD, bukan lagi dibatasi partisi flash
-  (2,19 MB / 512 KB). File di root kartu: /wallpaper.mnv (video standby) dan /bootanim.mnv (animasi boot), format "MNVIDEO2" yang sama dengan
-  yang dibuat aplikasi MotorNav. Upload dari aplikasi lewat Bluetooth otomatis ditulis ke SD (ke file sementara, baru diganti bila CRC cocok,
-  jadi file lama aman bila upload gagal). FOTO tetap di partisi flash (cuma 115 KB, dan dipakai langsung dari flash tanpa RAM tambahan).
-  Tanpa kartu / kartu tidak terbaca: perilaku lama (partisi flash) dipakai sebagai cadangan. Prioritas: video SD > isi partisi flash > foto bawaan.
-  Kabel SD (HSPI, terpisah dari layar): SCK 14, MISO 19, MOSI 13, CS 26, VCC modul ke 5V (modul punya regulator 3V3 + level shifter), GND ke GND.
-  Hanya untuk ESP32 biasa (ESP32-C3 cuma punya 1 bus SPI bebas: SD dimatikan di sana). Library SD & SPI bawaan core ESP32 (tak perlu instal).
-  RAM: video SD memakai penyangga satu frame (sebesar frame terbesar, maks 64 KB) + tabel frame (maks 7 KB) selama dipakai.
-
-  v22.26: PARTISI WALLPAPER DIPERBESAR. Program (app0) dipersempit ke 1,25 MB (0x140000), animasi boot 512 KB (0x80000), sisanya untuk wallpaper:
-  2,19 MB (0x230000). Bila kompilasi gagal dengan pesan "Sketch too big / text section exceeds available space", program tidak muat: beri tahu
-  ukuran "Sketch uses ... bytes" supaya pembagian partisi disesuaikan. WAJIB flash ulang penuh (alamat 0x0) dengan partitions.csv baru.
-
-  v22.25: ANIMASI BOOT + LAYAR "KANVAS OK" DIHAPUS. Layar diagnostik 2 detik ("KANVAS OK / heap bebas / video ya") saat LCD menyala sudah dihapus
-  (bila kanvas gagal dialokasi hanya muncul peringatan merah singkat; detailnya tetap di Serial). Saat sistem dinyalakan, firmware memutar VIDEO yang
-  dikirim dari aplikasi MotorNav (menu Layar > Animasi boot), lalu masuk ke tampilan biasa. Disimpan di partisi data KEDUA "bootanim" (format
-  sama dengan video wallpaper "MNVIDEO2"), jadi wallpaper tetap terpisah. Sentuh sensor setelah 0,4 dtk = lewati animasi. Slot kosong = tanpa animasi.
-  PARTISI BERUBAH (lihat v22.26). WAJIB flash ulang penuh memakai partitions.csv baru
-  (Arduino IDE: otomatis dipakai dari folder sketch). Paket BLE baru: [0xFF][0x14][ukuran u32] mulai upload animasi boot (data/akhir memakai 0x11/0x12
-  yang sama), [0xFF][0x17] kosongkan animasi boot. Status upload dibaca dari karakteristik yang sama (2 siap, 4 sukses, 5 gagal).
-
-  v22.24: SLIDER MUSIK + KECERAHAN. Paket [0xFF][0x29][pos u16 dtk][dur u16 dtk] dari HP (tiap ~3 dtk / saat geser) -> progress bar bergelombang di
-  standby foto/video: bagian yang sudah diputar bergelombang putih mengalir, sisanya garis datar abu-abu, waktu berjalan & durasi di bawahnya.
-  Pengaturan ke-11 (cfg[10]) = KECERAHAN LAYAR 10-100%: modul tanpa pin BL, jadi diredupkan lewat perangkat lunak tepat sebelum dikirim ke panel.
-
-  v22.23: PENGATURAN DARI APLIKASI. Paket [0xFF][0x28][v0..v9] (10 byte, tiap nilai dibatasi min/maks), disimpan di NVS (kunci "cfg") sehingga
-  tetap ada setelah mati-hidup; HP mengirimnya tiap tersambung dan tiap diubah. Urutan: 0 transparansi sampul(0-255) 1 sampul on 2 keputihan jam(40-255)
-  3 visualizer on 4 tinggi batang(%) 5 keterlihatan batang(%) 6 kecepatan cincin(%) 7 kartu pemutar on 8 detik masuk standby 9 wajah menari saat lagu.
-
-  v22.22: CHRONOS DIHAPUS TOTAL (library ChronosESP32, penerima navigasi/notifikasi/telepon/musik/jam Chronos). Server BLE kini dibuat sendiri
-  (layanan 4d4e0001) dan hanya melayani aplikasi MotorNav. Info lagu dan jam hanya dari aplikasi.
-  VISUALIZER ASLI: paket [0xFF][0x25][n][band0..band(n-1)] (n=16, 0..255, bass dulu) dari HP ~20x/dtk -> batang visualizer mengikuti suara lagu.
-  Bila paket tak datang (>0,6 dtk) visualizer kembali ke simulasi. Wajah standby juga ikut berdenyut mengikuti bass.
-  GAMBAR SAMPUL: paket [0xFF][0x26][off u16][data] (64x64 RGB565 LE, 8192 byte) lalu [0xFF][0x27][1] = tampil. Digambar semi-transparan
-  di atas jam pada standby foto/video; hilang saat lagu berganti/jeda sampai sampul baru tiba.
-
-  v22.21: MUSIK DARI APLIKASI MotorNav. Paket baru [0xFF][0x24][state][titleLen][artistLen][judul][artis] (state 1 = diputar, 0 = jeda/berhenti),
-  dikirim HP tiap kali berubah + tiap ~4 dtk. Dipakai sebagai sumber info lagu (menggantikan Chronos bila segar < 15 dtk), sehingga animasi musik
-  muncul di KEDUA mode standby: wajah (mulai langsung menari/not melayang, aksi musik/dance lebih sering) dan foto/video (visualizer + kartu pemutar).
-
-  v22.20: ANTREAN NOTIFIKASI. HP menahan notifikasi berikutnya sampai ESP32 selesai menampilkan yang sekarang (kabar notify [0xE1][0x02] dikirim
-  firmware tiap layar notifikasi berakhir/ditutup). Flags paket teks bit 2-4 = jumlah yang masih antre -> lencana "+N" oranye di dekat logo.
-
-  v22.19: TOLAK TELEPON DARI SENSOR: tahan 0,7 dtk di layar telepon -> firmware mengirim notify [0xE1][0x01] ke HP (karakteristik peta kini punya NOTIFY).
-  Telepon tak terjawab tampil sebagai notifikasi dari HP.
-
-  v22.18: sentuhan dari standby hanya membuka MODE GAME (tidak ada halaman Navigasi/Jam di putaran sentuhan); halaman Navigasi muncul otomatis
-  saat navigasi dimulai di aplikasi, dan begitu navigasi selesai layar langsung kembali ke wajah/wallpaper standby.
-
-  v22.17: MODE BERKENDARA. Bit 1 pada flags paket teks notifikasi (0x20) = HP sedang navigasi: notifikasi tampil 4,5 dtk, satu halaman (4 baris), bunyi pendek.
-
-  v22.16: wajah standby tidak lagi tidur: tak ada mengantuk/menguap/tidur, aksi acak terus berganti (saklar FACE_SLEEP).
-
-  v22.15: NOTIFIKASI & TELEPON DARI APLIKASI MotorNav (tanpa Chronos). Paket kontrol baru pada karakteristik peta:
-  [0xFF][0x20][off u16][tot u16][data] teks notifikasi ([flags][appLen][titleLen][app][judul][pesan], dipotong-potong),
-  [0xFF][0x21][off u16][data] logo aplikasi 48x48 RGB565 little-endian (4608 byte; 0x0000 = transparan),
-  [0xFF][0x22][labelLen][nameLen][label][nama][nomor] telepon masuk, [0xFF][0x23] telepon selesai.
-  Layar notifikasi baru: logo asli aplikasi di atas, nama aplikasi (chip), pengirim (ukuran 2), isi pesan ukuran 2
-  (14 huruf x 4 baris per halaman) yang berganti halaman otomatis tiap 3,4 dtk; lama tampil menyesuaikan panjang pesan
-  (7-26 dtk). Tanpa logo: huruf pertama nama aplikasi. Layar telepon: nama kontak besar (2 baris), nomor di bawahnya,
-  label (mis. WhatsApp); berhenti otomatis maks 60 dtk. Notifikasi/telepon dari Chronos tetap berfungsi.
-*/
-/*
-  v22.14: UPLOAD WIFI DIHAPUS (library WiFi/WebServer tidak dipakai lagi: flash & RAM lebih lega). Foto DAN video wallpaper kini
-  diunggah dari aplikasi MotorNav lewat Bluetooth. Protokol: [0xFF][0x10][ukuran u32] mulai, [0xFF][0x11][offset u32][data...],
-  [0xFF][0x12][crc32 u32] selesai, [0xFF][0x13] kosongkan slot. Data = citra lengkap isi partisi dari offset 0 (foto "MNPHOTO1"
-  atau video "MNVIDEO2"); sektor flash dihapus tepat sebelum ditulis. Menu pengaturan item pertama kini WALLPAPER (hanya info isi slot).
-
-  v22.13: UPLOAD WALLPAPER (FOTO) LEWAT BLUETOOTH dari aplikasi MotorNav, tanpa mode WiFi. Paket kontrol baru pada karakteristik
-  peta: [0xFF][0x10][ukuran u32] mulai (ESP32 menghapus slot), [0xFF][0x11][offset u32][data...] isi, [0xFF][0x12][crc32 u32] selesai.
-  Isi = 240x240 RGB565 little-endian (115200 byte), sama dengan unggahan WiFi. Status dibaca aplikasi dari karakteristik yang sama
-  (1 byte: 0 diam, 1 menghapus, 2 siap, 3 menerima, 4 sukses, 5 gagal). Foto langsung tampil tanpa restart. Jalur WiFi tetap ada.
-
-  v22.12: APLIKASI ANDROID MotorNav menggantikan Chronos. Aplikasi memakai layanan BLE peta yang sama (UUID 4d4e0001/0002),
-  menggambar peta + banner belokan + kecepatan + ETA di HP lalu mengirim JPEG 240x240 (layar penuh). Ditambah paket kontrol
-  [0xFF][cmd]: jam (cmd 1) dan status navigasi/heartbeat (cmd 2). Chronos tetap bisa dipakai seperti sebelumnya.
-  Perubahan: isLinked() = Chronos ATAU aplikasi tersambung, jam dari aplikasi, halaman Nav menampilkan frame aplikasi tanpa overlay.
-
-  v22.11: PETA ASLI (hanya ESP32 biasa, bukan C3). HP menjalankan halaman peta_ble.html (Chrome Android, Web Bluetooth)
-  yang menggambar peta (tile CARTO/OSM) di sekitar posisi GPS, memutarnya mengikuti arah jalan, lalu mengirimnya sebagai
-  JPEG 240x240 lewat BLE ke ESP32 (layanan khusus, bersama koneksi Chronos). Navigasi belok-demi-belok tetap dari
-  Chronos/Google Maps: banner, jarak, nama jalan, ETA, kecepatan ditumpuk di atas peta asli. Menu TAMPILAN NAV punya
-  mode ke-3 "LIVE". Jika frame peta berhenti >4 dtk, otomatis kembali ke tampilan peta bergaya.
-
-  v22.10: TAMPILAN NAVIGASI BERGAYA PETA (seperti Google Maps mode gelap). Latar biru tua dengan jalan, garis rute biru
-  dari bawah sampai persimpangan lalu membelok kiri/kanan/lurus, titik posisi, banner atas (panah belok besar, jarak
-  ke belokan, nama jalan, instruksi), chip bawah (jam tiba + sisa waktu) dan lingkaran kecepatan. Ini ilustrasi dari
-  data Chronos (bukan peta jalan asli). Persimpangan mendekat sesuai jarak. Cincin progress & warna hijau/oranye/merah
-  tetap. Menu pengaturan: item baru TAMPILAN NAV untuk memilih PETA atau 3D (tampilan jalan + motor yang lama).
-
-  v22.9: PERBAIKAN BOOT BERULANG SETELAH UPLOAD VIDEO. Penyebab: library JPEGDEC butuh objek ~18 KB, sedangkan sisa RAM
-  hanya ~14 KB (blok terbesar) -> alokasi gagal -> ESP32 restart terus. Kini video didecode oleh dekoder JPEG di ROM
-  chip (rom/tjpgd.h, kerja ~5 KB, dialokasi di awal boot), library JPEGDEC tidak dipakai lagi. Tabel frame dibaca
-  langsung dari flash (hemat 5 KB RAM), buffer upload dialokasi hanya saat mode upload (hemat 4 KB), dan penyangga
-  latar jam (18 KB) dihapus. Jika video gagal didecode, layar memakai foto bawaan (tidak restart).
-  Catatan: dekoder ROM lebih lambat dari JPEGDEC; fps tampil bisa lebih rendah dari fps video bila C3 tidak kuat.
-
-  v22.8: halaman upload punya pilihan FPS (otomatis / 10 / 15 / 20 / 30). Fps tinggi = durasi yang muat lebih pendek;
-  jika layar tersendat pada fps tinggi, pilih fps lebih rendah.
-
-  Baru (v22.7): SATU SLOT FOTO/VIDEO SAJA, tapi KAPASITASNYA SELURUH PARTISI DATA (~2,3 MB, 5x lebih besar dari
-  slot lama 470 KB). Menu pengaturan kini: MULAI UPLOAD, TEMA, STANDBY, KELUAR (tidak ada lagi pilihan slot).
-  Halaman upload WiFi hanya punya satu kotak pilih file (foto ATAU video) dan satu tombol "Kirim ke layar".
-  - Foto besar (berapa pun resolusinya) otomatis dipotong persegi dan diperkecil ke 240x240 di browser HP.
-  - Video panjang: browser HP memilih sendiri fps (15 turun sampai 6) dan kualitas JPEG supaya seluruh video
-    muat di 2,3 MB; maks 900 frame. Kira-kira 40 detik @15 fps, atau sampai ~2 menit @6 fps (tergantung isi video).
-    Video lebih panjang dari kapasitas dipotong dari awal. Video sangat pendek diberi kualitas lebih tinggi.
-  - Format lama (MNVIDEO1, header 4 KB) di awal partisi tetap terbaca; unggahan baru memakai MNVIDEO2 (header 8 KB).
-  - Tidak perlu mengubah partitions.csv. Tetap flash ulang penuh bila sebelumnya belum memakai partitions.csv ini.
-
-  Baru di v23:
-  - Notifikasi kini menampilkan: nama aplikasi (chip oranye), pengirim/judul (putih besar), dan ISI PESAN
-    (hingga 3 baris, dipotong "~" jika panjang). Emoji/karakter non-ASCII dibuang karena font tidak mendukung.
-    Lama tampil 8 detik; sentuh untuk menutup lebih cepat.
-  - Menu game: SENTUH SINGKAT di layar judul = pindah ke menu berikutnya, TAHAN 0,7 dtk = mulai main.
-    Di layar game over / jeda: sentuh = ulang/lanjut, TAHAN 1 dtk = keluar ke menu berikutnya.
-  - Perbaikan: animasi standby yang melewati area wajah (balon, helm, roket, hantu, sepeda, dll.) tidak lagi
-    meninggalkan sisa gambar yang menumpuk. Gambar dipotong ke area aslinya (persegi wajah / lingkaran dalam cincin).
-  - MENU PENGATURAN: di standby TAHAN sensor 4 dtk (bunyi 3x) lalu lepas. Di menu: KLIK = item berikutnya,
-    TAHAN 0,7 dtk = pilih/ubah. Isi: MULAI UPLOAD (WiFi, ke satu slot foto/video), TEMA (gelap/terang), STANDBY (wajah/foto), KELUAR.
-    Slot kosong = foto bawaan. Tema terang tersimpan di memori.
-  - VIDEO LATAR standby mode 1: loop video (tanpa suara, sampai 900 frame, fps otomatis 6-15) menggantikan foto.
-    Disimpan sebagai JPEG per frame di partisi data. Unggah lewat halaman WiFi yang sama (bagian "Video latar"):
-    HP memotong video jadi frame lalu mengirimnya. Butuh: file partitions.csv
-    di folder sketch (otomatis dipakai Arduino IDE; flash ulang file .merged.bin penuh di alamat 0x0).
-  - Info lagu: saat lagu diputar di HP (Spotify dll., lewat Chronos), standby menampilkan satu baris kecil
-    "Judul - Artis" di bawah jam (teks panjang bergeser pelan). Hilang saat jeda/berhenti/Bluetooth putus.
-    Di standby wajah, baris ini menggantikan baris voltase aki selama lagu diputar.
-  - Standby foto saat lagu diputar: judul + artis, detik berjalan, garis gelombang mengalir, dan visualizer pelangi
-    tembus pandang (simulasi, tidak mengikuti suara asli). Chronos tidak mengirim durasi lagu, jadi detik dihitung
-    sejak lagu terdeteksi/berganti (perkiraan) dan garis tidak berupa progress sampai akhir lagu.
-  - Warna dinaikkan kecerahannya (abu-abu, hijau, oranye, merah lebih terang). Kecerahan lampu latar (BL)
-    ditentukan wiring: sambungkan pin BL langsung ke 3V3 agar maksimal.
-
-  Baru di v22: STANDBY MODE 1 (foto + jam transparan + cincin pelangi berputar)
-  - Standby punya 2 mode: 0 = wajah hidup (lama), 1 = foto latar + jam putih transparan + cincin pelangi berputar.
-  - Saat standby, TAHAN sentuhan 1,2 detik untuk ganti mode (bunyi 2x). Pilihan tersimpan di memori,
-    jadi setelah dimatikan lalu dihidupkan lagi, mode terakhir dipakai. Sentuh singkat = bangun seperti biasa.
-  - Foto ada di file standby_photo.h (satu folder dengan .ino). Ganti foto: python3 foto_ke_header.py fotoku.png
-  - Tombol BOOT di ESP32 biasa (GPIO0) kini berfungsi sama seperti sensor TP223 (tidak untuk ESP32-C3).
-    Standby: tap = bangun | tahan 1,2 dtk (bunyi 1x) lalu lepas = ganti mode | tahan 4 dtk (bunyi 3x) lalu lepas = mode upload foto.
-    PENTING: jangan tahan BOOT saat menyalakan ESP32 (itu masuk mode flash). Pakai cara tahan 4 dtk di standby.
-  - GANTI FOTO LEWAT HP (tanpa kabel): matikan lalu NYALAKAN motor/ESP32 sambil TAHAN sensor sentuh ~2 detik.
-    Layar menampilkan "UPLOAD FOTO". Sambungkan HP ke WiFi "MotorNav-Foto" (sandi 12345678), buka browser
-    ke http://192.168.4.1 , pilih foto dari galeri, tekan "Kirim ke layar". Selesai -> ESP32 restart sendiri.
-    Foto disimpan di partisi flash "spiffs" (pilih Tools > Partition Scheme: "Default 4MB with spiffs"
-    atau "Minimal SPIFFS"; JANGAN "Huge APP"). Tanpa foto upload, dipakai foto bawaan standby_photo.h.
-  - Mode 1 butuh TILT_UI true (kanvas penuh). Jika tidak, otomatis memakai wajah.
-
-  Layar Navigasi Motor v15 - tema hitam/putih/hijau/oranye/merah + standby hidup + animasi notifikasi
-  ESP32 biasa (DevKit 30/38 pin) ATAU ESP32-C3 Super Mini + GC9A01 (240x240 bulat) + sensor TP223
-  Kode otomatis memilih pin sesuai board yang dipilih di Arduino IDE.
-  Data navigasi Google Maps dari aplikasi Chronos (fbiego) lewat BLE.
-
-  Warna rute dan cincin menurut jarak ke belokan:
-    > 250 m  hijau   |   100-250 m  oranye   |   < 100 m  merah
-
-  Mode standby: jika tidak ada navigasi selama 20 detik, layar menampilkan
-  wajah animasi (mata berkedip, melirik, sesekali tersenyum, tertidur setelah
-  1 menit, merah saat Bluetooth terputus). Sentuh TP223 untuk bangun.
-  Saat navigasi dimulai, layar bangun sendiri.
-
-  Library: GFX Library for Arduino, NimBLE-Arduino 2.x
-  Board ESP32 biasa : "ESP32 Dev Module"
-    Pin: SCK 18, MOSI 23, CS 5, DC 2, RST 4, TP223 OUT 27, BL ke 3V3, VCC ke 3V3, GND ke GND
-    (jangan pakai GPIO 6-11, itu terhubung ke flash di ESP32 biasa)
-  Board ESP32-C3    : "ESP32C3 Dev Module", USB CDC On Boot: Enabled
-    Pin: SCK 4, MOSI 6, CS 7, DC 3, RST 2, TP223 OUT 5, BL ke 3V3
-
-  Standby hidup (30 fps lewat kanvas, tanpa kedip layar): semua gerakan dihaluskan
-  (mata, alis, mulut, pipi), wajah bernapas dan memantul, kedip kadang dobel,
-  mata melirik ke segala arah. 12 aksi acak: senang, jatuh cinta, kedip sebelah,
-  kaget, penasaran, pusing, musik, kacamata hitam, bersin, VROOM, melet, dan
-  melirik jam. Menguap lalu tidur (Z melayang, gelembung). Titik berekor
-  mengorbit di cincin, bintang berkelip. Saat Bluetooth putus: wajah sedih
-  yang mencari-cari HP.
-
-  Notifikasi HP: lonceng berayun + cincin oranye berputar selama 4,5 detik,
-  menampilkan nama aplikasi dan judul. Sentuh TP223 untuk menutup lebih cepat.
-  Berlaku di semua mode (navigasi, jam, info perjalanan, standby).
-
-  Halaman (sentuh TP223 untuk ganti): lihat daftar "Halaman sekarang" di catatan v18 di atas
-
-  Baru di v19:
-  - Halaman sekarang hanya: Navigasi, Game (3 game), dan Standby (otomatis saat tidak ada aktivitas).
-    Info perjalanan, Speedometer, Voltase aki, dan Sudut miring sebagai halaman DIHAPUS.
-  - Standby menampilkan jam kecil dan voltase aki (hanya jika pin aki tersambung, tegangan terbaca >= 5 V).
-  - SELURUH tampilan (navigasi, standby, game, notifikasi, panggilan) berputar mengikuti sudut miring motor
-    dari MPU6050. Arah terbalik? ubah TILT_UI_SIGN ke -1. Matikan dengan TILT_UI false.
-    Motor tegak tapi tampilan miring? Di halaman Navigasi TAHAN sentuhan 1,5 detik untuk nol-kan (tersimpan).
-    Catatan: butuh ~115 KB RAM kosong untuk kanvas penuh. Jika Serial menulis "Kanvas penuh gagal", set TILT_UI false.
-
-  Baru di v18:
-  - Halaman Jam DIHAPUS. Jam kini tampil kecil di bawah wajah saat standby (mode saat tidak ada aktivitas).
-    Jam disimpan sendiri sehingga tetap berjalan walau Bluetooth terputus (setelah pernah tersambung sekali).
-  - Standby kini juga aktif di halaman Game saat tidak bermain (layar judul / game over / jeda) dan
-    tidak disentuh 20 detik. Halaman Sudut miring tetap tanpa standby.
-  Halaman sekarang: 0 Navigasi, 1 Info perjalanan, 2 Speedometer, 3 Voltase aki, 4 Sudut miring, 5-7 Game.
-
-  Baru di v17:
-  - 3 halaman GAME yang dimainkan dengan 1 sensor sentuh TP223:
-      6 MOTOR RUN : sentuh = lompat (tahan = lebih tinggi), hindari kerucut.
-      7 TERBANG   : sentuh = kepak, lewati celah pipa.
-      8 PAS!      : sentuh untuk menghentikan penanda di dalam zona hijau; zona makin sempit.
-    Di layar judul / game over / jeda: sentuh = mulai, TAHAN 1 detik = keluar ke halaman berikutnya.
-    Skor tertinggi tiap game tersimpan di memori. Buzzer: GAME_SOUND false untuk mematikan.
-    Notifikasi/panggilan masuk menjeda game otomatis. Titik halaman dirapatkan agar muat 9 titik.
-  Halaman sekarang: 0 Navigasi, 1 Jam, 2 Info perjalanan, 3 Speedometer, 4 Voltase aki, 5 Sudut miring, 6-8 Game.
-
-  Baru di v15:
-  - 8 aksi standby baru: kembang api, kaca pembesar, main game, hantu lewat, telinga kucing
-    + MEOW, petir, lampu lalu lintas 3-2-1 GO, dan makan donat. Total 43 aksi.
-  - FPS lebih tinggi: batas frame 8 ms (hingga ~120 fps jika SPI sanggup), data navigasi tidak
-    lagi disalin tiap putaran loop, dan ada penghitung FPS lewat Serial (SHOW_FPS true).
-  - Transisi lebih halus: iris menutup dengan easing lebih rapat, lalu halaman baru TIMBUL
-    perlahan (fade-in palet warna) saat ganti halaman, bangun dari standby, dan selesai notifikasi/panggilan.
-  - Antar aksi standby: fade masuk/keluar lebih panjang dengan kurva halus, jeda antar aksi lebih
-    pendek, dan 30% kemungkinan aksi langsung tersambung ke aksi berikutnya lewat kedipan.
-
-  Baru di v14:
-  - Halaman Voltase Aki: baca tegangan aki 12V lewat pembagi tegangan, tampil angka besar
-    + status (MENGISI / BAIK / CUKUP / LEMAH) dan cincin yang mengikuti level.
-  - Buzzer: bunyi pendek saat notifikasi, dering berulang saat panggilan masuk.
-  - Halaman Sudut Miring: sensor MPU6050, gauge +/-60 derajat, angka sudut, catatan maksimum
-    kiri/kanan. TAHAN sentuhan 1,2 detik di halaman ini untuk nol-kan (motor tegak) dan reset
-    maksimum; nilai nol tersimpan di memori.
-  Halaman sekarang: 0 Navigasi, 1 Jam, 2 Info perjalanan, 3 Speedometer, 4 Voltase aki, 5 Sudut miring.
-
-  WIRING TAMBAHAN (v22.35: modul voltase aki & MPU6050/sudut-miring sudah dihapus, baris di bawah tinggal buzzer)
-  ESP32 biasa : Buzzer aktif GPIO 25 (+) / GND (-).
-  ESP32-C3    : Buzzer GPIO 10.
-  Semua GND harus disatukan dengan GND aki/motor.
-
-  Baru di v13:
-  - 8 aksi standby baru: mencari sinyal (WiFi), baterai habis, hujan + payung, roket meluncur,
-    main pong (mata mengikuti bola), bendera finish, bensin menipis, dan balon terbang.
-  - Notifikasi punya 3 gaya animasi: lonceng, bubble chat (WhatsApp/Telegram/SMS dll),
-    dan amplop surat (Gmail/Mail/Outlook dll). Gaya dipilih dari nama aplikasi.
-  - Panggilan masuk: layar telepon hijau dengan gagang bergetar, gelombang melebar, dan nama
-    penelepon. Berhenti otomatis saat diangkat/ditolak, atau sentuh TP223 untuk menutup.
-    Memakai watch.setRingerCallback() dari ChronosESP32.
-
-  Baru di v12:
-  - 8 aksi wajah baru: ngakak (HA HA), menangis, mata bintang, pakai helm, motor melintas,
-    ngopi, melambai "HAI!", dan radar (menyapu dengan garis hijau).
-  - 3 latar baru standby: planet mengorbit, hujan meteor, salju. Total 7 gaya latar bergantian.
-  - Halaman baru: Speedometer (gauge setengah lingkaran, warna hijau/oranye/merah menurut kecepatan).
-    Halaman sekarang: 0 Navigasi, 1 Jam, 2 Info perjalanan, 3 Speedometer.
-
-  Baru di v11:
-  - FPS standby dan notifikasi naik (target ~60 fps, SPI 80 MHz, loop tanpa delay besar).
-  - Latar belakang standby: cahaya napas di belakang wajah + 6 gaya (kunang-kunang,
-    gelombang, riak, warp bintang, gelembung saat tidur, hujan saat Bluetooth putus),
-    berganti dengan crossfade halus.
-  - 6 aksi baru: malu, marah (uap + tanda kesal), mata berkilau, kiss, berpikir, joget.
-  - Transisi: efek aksi fade masuk/keluar, kedip otomatis di pergantian aksi, warna
-    cahaya latar berubah halus mengikuti aksi, mata membuka perlahan saat standby mulai.
-  - Transisi iris (menutup ke tengah) saat ganti halaman, bangun dari standby, masuk standby.
-  - Notifikasi digambar lewat kanvas (tanpa kedip): lonceng muncul membal, gelombang
-    melebar, teks fade, lalu memudar di akhir.
-*/
-
 #include <Arduino_GFX_Library.h>
-// v22.44: paksa API advertising LAMA (legacy) di semua chip. Tanpa ini, NimBLE-Arduino 2.x otomatis
-// pakai API "extended advertising" baru di chip yg mendukung BLE5 (C3/S3), beda dari ESP32 biasa (cuma
-// BLE4.2, otomatis tetap API lama) - bikin NimBLEAdvertising/NimBLEAdvertisementData "tidak ada" & error
-// kompilasi KHUSUS di C3/S3 walau kode sumbernya identik. Didefinisikan SEBELUM include, harus baris pertama.
-#define CONFIG_BT_NIMBLE_EXT_ADV 0
 #include <NimBLEDevice.h>
 #include <math.h>
 #include <Preferences.h>
 #include "standby_photo.h"
 #include <esp_partition.h>
-#define HAVE_OTA (!CONFIG_IDF_TARGET_ESP32C3)   // v22.43: dihapus khusus di C3 - cuma 1 slot program, RAM/flash-nya dialihkan ke koleksi foto/video
-#if HAVE_OTA
 #include <esp_ota_ops.h>                                      // v22.31: update firmware lewat BLE
-#endif
 #include <WiFi.h>                                           // v22.37: mode UPLOAD WIFI juga untuk C3 (tanpa SD: berkas ditulis ke partisi flash)
 #include <esp_http_server.h>
 #if !CONFIG_IDF_TARGET_ESP32C3
@@ -365,11 +16,7 @@ struct Navigation;                                          // v22.37: deklarasi
   #include <SPI.h>
   #include <SD.h>
 #else
-  // v22.43: HAVE_SD sekarang berarti "ada filesystem pustaka foto/video" (microSD fisik DI ESP32 biasa,
-  // ATAU LittleFS/flash internal di C3 - lihat makro "#define SD LittleFS" dekat sdBegin()), BUKAN lagi
-  // berarti harus ada kartu SD secara harfiah. Jadi tetap 1 di C3 supaya seluruh kode pustaka wallpaper/
-  // animasi-boot (wpPath/wpList/wpMigrate/bleWpBegin dst, ~35 titik "#if HAVE_SD") ikut terpakai di C3.
-  #define HAVE_SD 1
+  #define HAVE_SD 0
 #endif
 #include <esp_idf_version.h>
 #if __has_include(<rom/tjpgd.h>)
@@ -388,20 +35,6 @@ struct Navigation;                                          // v22.37: deklarasi
   #define PIN_TOUCH 5
   #define PIN_BOOT  -1       // v22.35: GPIO9 bebas (dulu dipakai SCL MPU6050, sekarang tidak dipakai); tombol BOOT C3 tetap tidak dipakai
   #define PIN_BUZZ  10
-#elif CONFIG_IDF_TARGET_ESP32S3
-  // v22.44: papan uji "TENSTAR ROBOT Super Mini ESP32-S3" - dipakai KHUSUS buat diagnosa (SD card FISIK
-  // tetap dipakai di sini, beda dari C3 yang sudah dialihkan ke LittleFS), supaya ketahuan apakah masalah
-  // baca-SD kemarin itu soal board/pin atau murni kabel/kartu/listrik. Semua pin di bawah ini SENGAJA
-  // menghindari: GPIO0/3/45/46 (strapping), GPIO19/20 (USB internal, tidak keluar di header board ini),
-  // GPIO43/44 (TX/RX, dijaga tetap bebas buat Serial Monitor debug).
-  #define PIN_SCK   12
-  #define PIN_MOSI  11
-  #define PIN_CS    10
-  #define PIN_DC    9
-  #define PIN_RST   8
-  #define PIN_TOUCH 13
-  #define PIN_BOOT  0        // tombol BOOT bawaan board (label "BOOT" di foto) = GPIO0, aktif LOW
-  #define PIN_BUZZ  14
 #else                       // ESP32 biasa (VSPI)
   #define PIN_SCK   18
   #define PIN_MOSI  23
@@ -414,32 +47,14 @@ struct Navigation;                                          // v22.37: deklarasi
 #endif
 
 #if HAVE_SD
-#if CONFIG_IDF_TARGET_ESP32S3
-  // v22.44: SD FISIK di board uji S3 - pin bersih sepenuhnya, TIDAK ada kompromi strapping sama sekali
-  // (beda dari 2 percobaan sebelumnya di ESP32 biasa yang kehabisan pin bersih).
-  #define SD_SCK   17
-  #define SD_MISO  18
-  #define SD_MOSI  21
-  #define SD_CS    1
+  // v22.42: pin SD dipindah sbg percobaan diagnosa (dulu 14/19/13/26, dicurigai salah satu rusak/kurang
+  // kontak). Pin baru ini juga aman: tidak bentrok dgn layar (VSPI 18/23/5/2/4/27), relay (32/33), buzzer
+  // (25), atau flash internal (6-11). KABEL FISIK WAJIB DIPINDAH JUGA ke pin baru ini kalau dipakai.
+  #define SD_SCK   21
+  #define SD_MISO  17
+  #define SD_MOSI  22
+  #define SD_CS    16
   #define SD_HZ    20000000
-#elif !CONFIG_IDF_TARGET_ESP32C3
-  // v22.42h: percobaan pindah pin SD yg KEDUA kalinya (riwayat: 14/19/13/26 -> 21/17/22/16 [v22.42] -> ini).
-  // GPIO34 benar2 segar & paling aman utk MISO (input-only, tdk pernah dipakai apa pun di board ini).
-  // GPIO15 segar & aman dipakai (strapping MTDO, efeknya cuma log boot jadi diam - tidak bikin gagal boot).
-  // SD_CS/SD_MOSI pakai ulang dari set PERTAMA (19/13) krn semua GPIO umum lain sudah kepakai peripheral lain
-  // (layar VSPI 18/23/5/2/4, sentuh 27, buzzer 25) atau kritikal keselamatan (relay kunci kontak/starter 32/33
-  // - SENGAJA TIDAK disentuh). GPIO12 SENGAJA DIHINDARI sepenuhnya (risiko gagal boot total/brick kalau
-  // tertarik HIGH saat nyala). KABEL FISIK WAJIB DIPINDAH JUGA ke pin baru ini kalau dipakai.
-  #define SD_SCK   15
-  #define SD_MISO  34
-  #define SD_MOSI  13
-  #define SD_CS    19
-  #define SD_HZ    20000000
-#endif
-  // v22.43: nama berkas & folder pustaka di bawah ini dipakai BERSAMA oleh ESP32 biasa (kartu microSD fisik,
-  // lewat SD.h) maupun C3 (tanpa kartu, "SD" dialihkan ke LittleFS/flash internal - lihat sdBegin() & makro
-  // "#define SD LittleFS" di bawah). Jadi seluruh kode pustaka wallpaper/animasi-boot di bawah ini TIDAK
-  // perlu ditulis dua kali, cukup satu jalur kode untuk kedua target.
   #define SD_WALL      "/wallpaper.mnv"
   #define SD_WALL_TMP  "/wallpaper.tmp"
   #define SD_BOOT      "/bootanim.mnv"
@@ -678,7 +293,7 @@ static volatile uint8_t stMore = 0;                                // jumlah not
 static uint8_t notifMore = 0;
 static bool notifHasIcon = false, notifDrive = false;   // notifDrive: mode berkendara (singkat, 1 halaman)
 static char ntLines[NT_LINES][16];
-static int  ntNL = 0;                                               // v22.44: ntPages dihapus (lembar ringkas, tdk ada paging lagi)
+static int  ntNL = 0, ntPages = 1;
 static uint32_t notifDur = 8000;
 bool     callActive = false;
 uint32_t callStart = 0, lastCallFrame = 0;
@@ -900,9 +515,6 @@ static NimBLECharacteristic *mapChr = nullptr;
 #if CONFIG_IDF_TARGET_ESP32C3
   #define PIN_RLY_IGN    1
   #define PIN_RLY_START  20
-#elif CONFIG_IDF_TARGET_ESP32S3
-  #define PIN_RLY_IGN    15      // v22.44: papan uji S3 - pin bersih, tidak bentrok apa pun di atas
-  #define PIN_RLY_START  16
 #else
   #define PIN_RLY_IGN    32      // IN1 modul relay -> kunci kontak
   #define PIN_RLY_START  33      // IN2 modul relay -> starter
@@ -2622,40 +2234,22 @@ const uint32_t *vidTab = nullptr;        // tabel (offset, panjang) tiap frame, 
 bool     vidOK = false;
 
 #if HAVE_SD
-// ---------- v22.27/28: microSD (ESP32 biasa) / v22.43: LittleFS flash internal (C3, tanpa kartu fisik) ----------
-// Kode pustaka wallpaper/animasi-boot di bawah/setelah ini (wpPath, wpList, wpMigrate, bleWpBegin, SdVid, dst)
-// semuanya ditulis memakai "SD.xxx(...)". Di C3 kita alihkan token "SD" itu jadi "LittleFS" lewat makro
-// preprocessor, supaya SELURUH kode itu kepakai ulang apa adanya tanpa disalin/ditulis dua kali - hanya
-// sdBegin() (cara me-mount-nya beda) yang punya dua versi terpisah di bawah.
-#if CONFIG_IDF_TARGET_ESP32C3
-  #include <LittleFS.h>
-  #define SD LittleFS
-  bool sdOK = false;                       // "LittleFS siap dipakai" (nama variabel dipertahankan, dipakai kode pustaka di bawah)
-  #define SDV_WIN 128                      // jendela tabel frame di RAM (128 frame = 1 KB)
+// ---------- v22.27/28: microSD ----------
+SPIClass sdSpi(HSPI);
+bool sdOK = false;                         // kartu terpasang & terbaca
+#define SDV_WIN 128                        // jendela tabel frame di RAM (128 frame = 1 KB)
 
-  void sdBegin() {
-    // formatOnFail=true: partisi "wplib" otomatis diformat LittleFS begitu pertama kali dipakai (partisi baru/kosong)
-    sdOK = LittleFS.begin(true, "/littlefs", 10, "wplib");
-    if (sdOK) Serial.printf("LittleFS: siap | %u/%u KB terpakai\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
-    else Serial.println("LittleFS: gagal mount (cek partisi \"wplib\" ada di partition table) -- pakai partisi flash cadangan");
+void sdBegin() {
+  sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+  static const uint32_t hzTry[] = {SD_HZ, 10000000, 4000000, 1000000};   // v22.40: kabel jumper sering gagal di 20 MHz -> coba makin pelan
+  sdOK = false;
+  for (uint8_t i = 0; i < 4 && !sdOK; i++) {
+    if (i) SD.end();
+    sdOK = SD.begin(SD_CS, sdSpi, hzTry[i]);
+    if (sdOK) Serial.printf("SD: terbaca @ %u Hz | tipe %u | %u MB\n", (unsigned)hzTry[i], (unsigned)SD.cardType(), (unsigned)(SD.cardSize() / (1024ULL * 1024ULL)));
   }
-#else
-  SPIClass sdSpi(HSPI);
-  bool sdOK = false;                         // kartu terpasang & terbaca
-  #define SDV_WIN 128                        // jendela tabel frame di RAM (128 frame = 1 KB)
-
-  void sdBegin() {
-    sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-    static const uint32_t hzTry[] = {SD_HZ, 10000000, 4000000, 1000000};   // v22.40: kabel jumper sering gagal di 20 MHz -> coba makin pelan
-    sdOK = false;
-    for (uint8_t i = 0; i < 4 && !sdOK; i++) {
-      if (i) SD.end();
-      sdOK = SD.begin(SD_CS, sdSpi, hzTry[i]);
-      if (sdOK) Serial.printf("SD: terbaca @ %u Hz | tipe %u | %u MB\n", (unsigned)hzTry[i], (unsigned)SD.cardType(), (unsigned)(SD.cardSize() / (1024ULL * 1024ULL)));
-    }
-    if (!sdOK) Serial.println("SD: tidak ada / gagal dibaca (pakai partisi flash) -- cek kabel, VCC 5V, format FAT32");
-  }
-#endif
+  if (!sdOK) Serial.println("SD: tidak ada / gagal dibaca (pakai partisi flash) -- cek kabel, VCC 5V, format FAT32");
+}
 
 // Video di SD: "MNVIDEO2" (header 8 KB, maks 900 frame) atau "MNVIDEO3" (header = 16 + n*8 dibulatkan 4 KB, sampai 65535 frame).
 // Tabel (offset,panjang) tiap frame dibaca per jendela; hanya satu penyangga frame di RAM.
@@ -3843,9 +3437,6 @@ void drawEnvelope(uint32_t t, float in, float out) {
   if (open <= 0.0f) cTri(x0 + 2, y0 + 2, x0 + w - 2, y0 + 2, cx, cy + 6, dim);
 }
 
-#define NT_SHEET_H   104                                            // v22.44: tinggi maks "lembar" notifikasi dari bawah (bottom-sheet, bukan full-layar lagi)
-#define NT_SHEET_Y0  (240 - NT_SHEET_H)                              // y tetap: batas atas zona notifikasi (136)
-
 void startNotif() {
   if (stValid) {                                                   // dari aplikasi MotorNav
     strlcpy(notifApp, stApp, sizeof(notifApp));
@@ -3857,16 +3448,23 @@ void startNotif() {
     notifMore = stMore;
     stValid = false;
   } else { notifHasIcon = false; notifDrive = false; notifMore = 0; }
-  ntNL = wrapText(notifMsg, ntLines, 2, NT_W);                      // v22.44: lembar ringkas -> cukup 2 baris pesan, tanpa paging lagi
-  notifDur = notifDrive ? 4500 : 6000;                              // v22.44: durasi tetap (dulu tergantung jumlah halaman, sekarang tak ada halaman)
+  if (notifDrive) {                                                // mode berkendara: 1 halaman saja, 4,5 dtk, bunyi pendek
+    ntNL = wrapText(notifMsg, ntLines, NT_ROWS, NT_W);
+    ntPages = 1;
+    notifDur = 4500;
+  } else {
+    ntNL = wrapText(notifMsg, ntLines, NT_LINES, NT_W);
+    ntPages = max(1, (ntNL + NT_ROWS - 1) / NT_ROWS);
+    notifDur = constrain(1800UL + ntPages * NT_PAGE_MS, 7000UL, 26000UL);   // makin panjang pesan makin lama tampil
+  }
   notifStyle = pickNotifStyle();
   if (notifDrive) buzz(1, 60, 0); else buzz(2, 70, 80);
+  irisClose();
   notifActive = true;
   notifStart = millis();
   lastNotifRing = -1;
   lastNotifFrame = 0;
-  // v22.44: SENGAJA tidak ada irisClose()/fillScreen() lagi di sini - layar di belakang (wajah/standby/dsb)
-  // tetap utuh kelihatan, cuma zona bawah (NT_SHEET_Y0..240) yang dianimasikan naik/turun (lihat updateNotif()).
+  gfx->fillScreen(COL_BG);
 }
 
 void endNotif() {
@@ -3876,19 +3474,8 @@ void endNotif() {
   pendingFade = true;
   lastSig = "";              // paksa gambar ulang halaman
   lastFaceKey = -1;
-  gfx->fillScreen(COL_BG);   // v22.44: baru DI SINI (setelah lembar selesai turun) layar penuh dibersihkan utk halaman berikutnya
+  gfx->fillScreen(COL_BG);
   if (standby) { drawRing(1.0f, faceConnected ? COL_GREEN : COL_RED); resetStandbyFx(); }
-}
-
-// v22.44: versi kecil (24x24, downscale sederhana dari iconBuf 48x48) khusus kartu notifikasi bottom-sheet
-static void drawNotifIconSmall(int x0, int y0, float fade) {
-  for (int j = 0; j < 24; j++)
-    for (int i = 0; i < 24; i++) {
-      uint16_t c = iconBuf[(j * 2) * ICON_W + (i * 2)];
-      if (!c) continue;
-      if (fade < 1.0f) c = mix565(COL_CHIP, c, fade);
-      cv->drawPixel(x0 + i - OX, y0 + j - OY, c);
-    }
 }
 
 static void cTextCenterAt(const char *s, int cx, int y, uint8_t size, uint16_t col) {   // teks rata tengah di x tertentu
@@ -3901,6 +3488,17 @@ static void cTextCenterAt(const char *s, int cx, int y, uint8_t size, uint16_t c
   cv->print(s);
 }
 
+// Logo aplikasi 48x48 (piksel 0x0000 = transparan), memudar bersama layar
+static void drawNotifIcon(int x0, int y0, float fade) {
+  for (int j = 0; j < ICON_W; j++)
+    for (int i = 0; i < ICON_W; i++) {
+      uint16_t c = iconBuf[j * ICON_W + i];
+      if (!c) continue;
+      if (fade < 1.0f) c = mix565(COL_BG, c, fade);
+      cv->drawPixel(x0 + i - OX, y0 + j - OY, c);
+    }
+}
+
 void updateNotif() {
   uint32_t now = millis();
   uint32_t t = now - notifStart;
@@ -3908,48 +3506,58 @@ void updateNotif() {
   if (now - lastNotifFrame < FRAME_MS) return;
   lastNotifFrame = now;
 
-  long rk = t / 100;                                                 // cincin oranye berputar (~10x/detik) - tetap di tepi layar penuh
+  long rk = t / 100;                                                 // cincin oranye berputar (~10x/detik)
   if (rk != lastNotifRing) {
     lastNotifRing = rk;
     drawRing((t % 1000) / 1000.0f, COL_ORANGE);
   }
   if (!canvasOK) return;
 
-  // v22.44: lembar naik dari bawah (~300ms, ease-out tanpa mantul - supaya tak pernah "kelebihan tinggi"
-  // dari zona yg dibersihkan tiap frame), bertahan, lalu turun ~300ms sebelum notifDur habis.
-  float slideIn  = constrain(t / 300.0f, 0.0f, 1.0f);
-  float ei = 1.0f - slideIn; float ease = 1.0f - ei * ei * ei;        // cubic ease-out
-  float slideOut = constrain((notifDur - t) / 300.0f, 0.0f, 1.0f);
-  float h = NT_SHEET_H * min(ease, slideOut);                         // tinggi lembar saat ini (px), 0..NT_SHEET_H
-  float tf = min(constrain((t - 120.0f) / 200.0f, 0.0f, 1.0f), slideOut);  // fade isi kartu (ikon/teks)
+  float in = constrain(t / 380.0f, 0.0f, 1.0f);
+  float out = constrain((notifDur - t) / 350.0f, 0.0f, 1.0f);
+  float x = in - 1.0f;
+  float sc = 1.0f + 2.70158f * x * x * x + 1.70158f * x * x;         // muncul membal (easeOutBack)
+  float tf = min(constrain((t - 120.0f) / 280.0f, 0.0f, 1.0f), out);  // teks fade masuk/keluar
+  int pg = min(ntPages - 1, (int)(t / NT_PAGE_MS));                  // halaman pesan yang tampil
+  uint32_t pt = t - (uint32_t)pg * NT_PAGE_MS;
+  float pf = 1.0f;                                                   // fade antar halaman
+  if (pg > 0) pf = constrain(pt / 220.0f, 0.0f, 1.0f);
+  if (pg < ntPages - 1) pf = min(pf, constrain((NT_PAGE_MS - pt) / 220.0f, 0.0f, 1.0f));
 
   useClip(2);
-  cv->fillRect(0 - OX, NT_SHEET_Y0 - OY, 240, NT_SHEET_H, COL_BG);    // bersihkan zona notifikasi SAJA (bukan seluruh kanvas) - sisa layar di atasnya tetap utuh
-  if (h > 1.0f) {
-    int sy = 240 - (int)h;                                            // y atas kartu saat ini
-    cRRect(0, sy, 240, (int)h + 24, 20, COL_CHIP);                    // kartu (lebih 24px ke bawah shg sudut bawah tak kelihatan ganjil, toh terpotong layar bundar)
-    if (tf > 0.01f) {
-      int ay = sy + 22;                                               // pusat avatar/ikon kecil
-      if (notifHasIcon) drawNotifIconSmall(34 - 12, ay - 12, tf);
-      else cCircle(34, ay, 14, mix565(COL_CHIP, COL_ORANGE, tf * 0.35f));
-      if (!notifHasIcon) { char lt[2] = {(char)toupper(notifApp[0] ? notifApp[0] : '!'), 0}; cTextCenterAt(lt, 34, ay - 8, 1, mix565(COL_CHIP, COL_ORANGE, tf)); }
-      String app = clip(String(notifApp[0] ? notifApp : "Notifikasi"), 16);
-      cv->setTextSize(1); cv->setTextColor(mix565(COL_CHIP, COL_ORANGE, tf));
-      cv->setCursor(56 - OX, sy + 16 - OY); cv->print(app);
-      if (notifMore > 0) {                                            // lencana "+N": masih ada notifikasi menunggu
-        char bdg[4] = {'+', (char)('0' + notifMore), 0, 0};
-        cCircle(214, sy + 16, 10, mix565(COL_CHIP, COL_ORANGE, tf));
-        cTextCenterAt(bdg, 214, sy + 12, 1, mix565(COL_CHIP, COL_CHIP, 1.0f));
-      }
-      // v22.44b: judul & isi pesan di-tengahkan (bukan rata kiri lagi) - layar BUNDAR makin ke bawah makin
-      // sempit, teks rata-kiri yg mulai dari x=16 ketemu lengkungan layar & jadi kepotong/ketutup bezel.
-      // Di-tengahkan (cTextCenter, selalu x=120) otomatis aman di lebar berapa pun selama teksnya sendiri
-      // tidak lebih lebar dari tali-busur layar di baris itu (sudah dijaga lewat clip() ke 14/16 huruf).
-      uint16_t ct = mix565(COL_CHIP, COL_TEXT, tf);
-      if (notifTitle[0]) cTextCenter(clip(String(notifTitle), 14).c_str(), sy + 38, 2, ct);
-      uint16_t cb = mix565(COL_CHIP, COL_DIM, tf);
-      for (int i = 0; i < ntNL && i < 2; i++) cTextCenter(ntLines[i], sy + 64 + i * 16, 1, cb);
-    }
+  cvClearAll();
+  for (int k = 0; k < 3; k++) {                                      // gelombang melebar dari logo
+    float ph = fmodf(t / 1500.0f + k / 3.0f, 1.0f);
+    cv->drawCircle(120 - OX, 42 - OY, 27 + (int)(ph * 24.0f), mix565(COL_BG, COL_ORANGE, (1.0f - ph) * 0.5f * out * in));
+  }
+  cCircle(120, 42, (int)(28 * sc), mix565(COL_BG, COL_CHIP, out));  // alas bulat logo
+  if (notifHasIcon) {
+    if (in > 0.5f) drawNotifIcon(120 - ICON_W / 2, 42 - ICON_W / 2, out);
+  } else if (in > 0.5f) {                                            // tanpa logo: huruf pertama nama aplikasi
+    char lt[2] = {(char)toupper(notifApp[0] ? notifApp[0] : '!'), 0};
+    cTextCenter(lt, 30, 3, mix565(COL_BG, COL_ORANGE, out));
+  }
+
+  if (notifMore > 0 && in > 0.5f) {                                  // lencana "+N": masih ada notifikasi menunggu
+    char bdg[4] = {'+', (char)('0' + notifMore), 0, 0};
+    cCircle(148, 24, 10, mix565(COL_BG, COL_ORANGE, tf));
+    cTextCenterAt(bdg, 148, 20, 1, mix565(COL_BG, COL_BG, 1.0f));
+  }
+  String app = clip(String(notifApp[0] ? notifApp : "Notifikasi"), 24);       // nama aplikasi
+  cChipText(app, 73, 1, mix565(COL_BG, COL_ORANGE, tf), mix565(COL_BG, COL_CHIP, tf));
+  uint16_t ct = mix565(COL_BG, COL_TEXT, tf);
+  if (strlen(notifTitle) > 16) cTextCenter(clip(String(notifTitle), 32).c_str(), 94, 1, ct);   // judul panjang: huruf kecil
+  else if (notifTitle[0]) cTextCenter(notifTitle, 90, 2, ct);                                   // pengirim / judul (besar)
+  uint16_t cb = mix565(COL_BG, COL_TEXT, min(tf, pf));
+  for (int i = 0; i < NT_ROWS; i++) {                                // isi pesan: ukuran 2, 4 baris per halaman
+    int li = pg * NT_ROWS + i;
+    if (li >= ntNL) break;
+    cTextCenter(ntLines[li], 113 + i * 20, 2, cb);
+  }
+  if (ntPages > 1) {                                                 // titik penanda halaman
+    int x0 = 120 - (ntPages - 1) * 6;
+    for (int i = 0; i < ntPages; i++)
+      cCircle(x0 + i * 12, 198, (i == pg) ? 3 : 2, mix565(COL_BG, (i == pg) ? COL_ORANGE : COL_DIM, tf));
   }
   useClip(0);
   present();
@@ -4775,7 +4383,6 @@ void bleWpEnd(uint32_t crc) {
 #else
   #define OTA_BEGIN_SZ OTA_SIZE_UNKNOWN                            // core lama: seluruh slot dihapus di depan (beberapa detik)
 #endif
-#if HAVE_OTA
 static esp_ota_handle_t otaH = 0;
 static const esp_partition_t *otaPart = nullptr;
 static bool otaMode = false;                                       // ada sesi OTA berjalan (status wpUp milik OTA)
@@ -4890,25 +4497,6 @@ static void otaTick() {                                            // dipanggil 
   }
   if (otaRebootAt && (int32_t)(millis() - otaRebootAt) >= 0) { otaRebootAt = 0; ESP.restart(); }
 }
-#else
-// v22.43: OTA DIHAPUS di C3 (cuma 1 slot program di partition table -> tidak ada slot kedua utk OTA).
-// Stub di bawah menjaga semua titik panggil (opcode BLE 0x2A-0x2E, bleWpBegin, bleWpTick) tetap kompilasi
-// sama persis, tapi langsung membalas "OTA tidak tersedia" tanpa menyentuh esp_ota_* sama sekali.
-static bool otaMode = false;
-static volatile bool otaReq = false, otaEndReq = false;
-void bleOtaBegin(uint32_t) { wpUpSet(5); }                         // langsung gagal - app akan tampilkan pesan error
-void bleOtaData(uint32_t, const uint8_t *, size_t) {}
-void bleOtaEnd(uint32_t) { wpUpSet(5); }
-void bleOtaInfo() {                                                // balas "tidak tersedia" (bendera bit0 = 0) spy app tdk menunggu/hang
-  if (mapChr) {
-    uint8_t b[40] = {0xE4, 0, 0, 0, 0, 0};
-    size_t l = strlen(FW_VER); memcpy(b + 6, FW_VER, l);
-    mapChr->notify(b, 6 + l);
-  }
-}
-void bleOtaAbort() {}
-static void otaTick() {}
-#endif
 
 #if HAVE_SD
 static void wpSendList(uint8_t tgt) {                              // v22.29: kirim daftar wallpaper di SD lewat notify 0xE2; v22.30: tgt 1 = animasi boot (0xE3)
@@ -4918,11 +4506,7 @@ static void wpSendList(uint8_t tgt) {                              // v22.29: ki
   const uint16_t *sl = tgt ? btSlots : wpSlots;
   const uint8_t cnt = tgt ? btCount : wpCount;
   const uint16_t sel = tgt ? btSel : wpSel;
-#if CONFIG_IDF_TARGET_ESP32C3
-  uint32_t mb = sdOK ? (uint32_t)(LittleFS.totalBytes() / (1024ULL * 1024ULL)) : 0;   // v22.43: LittleFS tdk punya cardSize()
-#else
   uint32_t mb = sdOK ? (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL)) : 0;
-#endif
   if (mb > 65535) mb = 65535;
   uint8_t h[8] = {code, 0, (uint8_t)(sdOK ? 1 : 0), cnt, (uint8_t)(sel & 255), (uint8_t)(sel >> 8), (uint8_t)(mb & 255), (uint8_t)(mb >> 8)};
   mapChr->notify(h, 8);
@@ -5099,10 +4683,7 @@ static esp_err_t wuUp(httpd_req_t *req) {
     uint32_t got = 0;
     while (got < want) {
       int r = httpd_req_recv(req, (char *)wuBuf + got, want - got);
-      // v22.44: toleransi dinaikkan (5 -> 20) - nulis ke LittleFS (C3, tanpa SD fisik) bisa jauh lebih
-      // lambat per-chunk drpd SD card asli, terutama file besar; dulu keburu dianggap "KONEKSI PUTUS"
-      // padahal cuma nunggu tulis flash selesai, bukan koneksi beneran putus.
-      if (r == HTTPD_SOCK_ERR_TIMEOUT) { if (++idle > 20) { ok = false; break; } continue; }
+      if (r == HTTPD_SOCK_ERR_TIMEOUT) { if (++idle > 5) { ok = false; break; } continue; }
       if (r <= 0) { ok = false; break; }
       idle = 0; got += r;
     }
