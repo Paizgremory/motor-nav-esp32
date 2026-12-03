@@ -1,56 +1,61 @@
-name: Compile motor_nav ESP32 firmware
+name: Build firmware
 
 on:
   push:
     paths:
-      - "motor_nav_esp32_v22/**"
-      - ".github/workflows/build.yml"
+      - 'motor_nav_esp32/**'
+      - '.github/workflows/build.yml'
   pull_request:
+    paths:
+      - 'motor_nav_esp32/**'
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: esp32-devkit
-            fqbn: "esp32:esp32:esp32:PartitionScheme=custom"
-          - name: esp32c3-super-mini
-            fqbn: "esp32:esp32:esp32c3:PartitionScheme=custom,CDCOnBoot=cdc"
-
+          - name: esp32-classic
+            fqbn: esp32:esp32:esp32
+          - name: esp32-s3
+            fqbn: esp32:esp32:esp32s3
+          - name: esp32-c3
+            fqbn: esp32:esp32:esp32c3
     steps:
-      - name: Checkout repo
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Compile sketch (${{ matrix.name }})
-        uses: arduino/compile-sketches@v1
-        with:
-          fqbn: ${{ matrix.fqbn }}
-          platforms: |
-            - name: esp32:esp32
-              source-url: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
-          libraries: |
-            - name: GFX Library for Arduino
-            - name: NimBLE-Arduino
-          sketch-paths: |
-            - motor_nav_esp32_v22
-          cli-compile-flags: |
-            - --export-binaries
-            # v22.44: upload.maximum_size dihapus - angka 1703936 itu dari ukuran slot app LAMA
-            # (dual-OTA, 0x1A0000 byte), sudah tidak relevan sejak partitions.csv diganti (OTA dihapus
-            # di C3, app0 sekarang 0x1E0000 byte). Dengan PartitionScheme=custom, arduino-cli otomatis
-            # baca batas ukuran dari partitions.csv itu sendiri, jadi tidak perlu di-override manual lagi.
-          enable-deltas-report: false
-          verbose: true
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
 
-      - name: Upload compiled binaries (termasuk merged.bin)
+      - name: Add ESP32 board index
+        run: |
+          arduino-cli config init --additional-urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+
+      - name: Update core index
+        run: arduino-cli core update-index
+
+      - name: Install ESP32 core (3.x)
+        run: arduino-cli core install esp32:esp32
+
+      - name: Install libraries
+        run: |
+          arduino-cli lib install "GFX Library for Arduino"
+          arduino-cli lib install "NimBLE-Arduino"
+
+      - name: Compile (${{ matrix.name }})
+        run: |
+          arduino-cli compile \
+            --fqbn ${{ matrix.fqbn }} \
+            --warnings default \
+            --export-binaries \
+            motor_nav_esp32
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.name }}
-          path: |
-            motor_nav_esp32_v22/build/**/*.merged.bin
-            motor_nav_esp32_v22/build/**/*.bin
-            motor_nav_esp32_v22/build/**/*.elf
-          if-no-files-found: error
+          path: motor_nav_esp32/build/**/*.bin
+          if-no-files-found: warn
