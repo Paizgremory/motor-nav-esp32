@@ -20,7 +20,7 @@ jobs:
           - name: esp32-classic
             fqbn: esp32:esp32:esp32
           - name: esp32-c3
-            fqbn: esp32:esp32:esp32c3
+            fqbn: esp32:esp32:esp32c3:PartitionScheme=min_spiffs
     steps:
       - name: Checkout
         uses: actions/checkout@v4
