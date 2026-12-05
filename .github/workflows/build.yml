@@ -3,11 +3,11 @@ name: Build firmware
 on:
   push:
     paths:
-      - 'motor_nav_esp32/**'
+      - 'motor_nav_esp32_v22/**'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
-      - 'motor_nav_esp32/**'
+      - 'motor_nav_esp32_v22/**'
   workflow_dispatch:
 
 jobs:
@@ -49,11 +49,11 @@ jobs:
             --fqbn ${{ matrix.fqbn }} \
             --warnings default \
             --export-binaries \
-            motor_nav_esp32
+            motor_nav_esp32_v22
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.name }}
-          path: motor_nav_esp32/build/**/*.bin
+          path: motor_nav_esp32_v22/build/**/*.bin
           if-no-files-found: warn
