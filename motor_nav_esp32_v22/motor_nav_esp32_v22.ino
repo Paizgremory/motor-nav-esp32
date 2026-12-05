@@ -20,17 +20,12 @@
   #include <esp_bt.h>                                       // v22.38: lepas memori Bluetooth Classic (ESP32 biasa) agar BLE muat di RAM
 #endif
 struct Navigation;                                          // v22.37: deklarasi awal agar prototipe otomatis Arduino (const Navigation &) tidak error
-#if !CONFIG_IDF_TARGET_ESP32C3
-  #define HAVE_SD 1
-  #include <SPI.h>
-  #include <SD.h>
-#else
-  // v22.45: HAVE_SD sekarang berarti "ada filesystem pustaka foto/video" (microSD fisik DI ESP32 biasa,
-  // ATAU LittleFS/flash internal di C3 - "SD" dialihkan ke LittleFS lewat makro dekat sdBegin()), BUKAN
-  // lagi berarti harus ada kartu SD secara harfiah. Tetap 1 di C3 supaya seluruh kode pustaka wallpaper/
-  // animasi-boot (wpPath/wpList/wpMigrate/bleWpBegin dst, ~35 titik "#if HAVE_SD") ikut terpakai di C3.
-  #define HAVE_SD 1
-#endif
+// v22.46: microSD FISIK dihapus total dari firmware ini (sering gagal kebaca/susah disambung secara
+// fisik). HAVE_SD sekarang SELALU 1 di SEMUA target, dan selalu berarti "LittleFS (flash internal)",
+// bukan kartu SD - "SD" dialihkan ke LittleFS lewat makro dekat sdBegin(), jadi seluruh kode pustaka
+// wallpaper/animasi-boot (wpPath/wpList/wpMigrate/bleWpBegin dst, ~35 titik "#if HAVE_SD") tetap
+// terpakai ulang apa adanya, cuma sumber datanya sekarang selalu flash internal.
+#define HAVE_SD 1
 #include <esp_idf_version.h>
 #if __has_include(<rom/tjpgd.h>)
   #include <rom/tjpgd.h>            // dekoder JPEG di ROM ESP32-C3/S3: tidak makan flash program, RAM kerja cuma ~5 KB
@@ -60,19 +55,9 @@ struct Navigation;                                          // v22.37: deklarasi
 #endif
 
 #if HAVE_SD
-#if !CONFIG_IDF_TARGET_ESP32C3
-  // v22.42: pin SD dipindah sbg percobaan diagnosa (dulu 14/19/13/26, dicurigai salah satu rusak/kurang
-  // kontak). Pin baru ini juga aman: tidak bentrok dgn layar (VSPI 18/23/5/2/4/27), relay (32/33), buzzer
-  // (25), atau flash internal (6-11). KABEL FISIK WAJIB DIPINDAH JUGA ke pin baru ini kalau dipakai.
-  #define SD_SCK   21
-  #define SD_MISO  17
-  #define SD_MOSI  22
-  #define SD_CS    16
-  #define SD_HZ    20000000
-#endif
-  // v22.45: nama berkas & folder pustaka di bawah ini dipakai BERSAMA oleh ESP32 biasa (kartu microSD
-  // fisik, lewat SD.h) maupun C3 (tanpa kartu, "SD" dialihkan ke LittleFS/flash internal - lihat
-  // sdBegin() & makro "#define SD LittleFS" di bawah).
+  // v22.46: tidak ada lagi pin SPI fisik (SD_SCK/MISO/MOSI/CS/HZ) - selalu LittleFS/flash internal.
+  // Nama berkas & folder pustaka di bawah ini dipakai sama persis seperti sebelumnya, cuma sumber
+  // datanya sekarang selalu flash internal (lihat sdBegin() & makro "#define SD LittleFS" di bawah).
   #define SD_WALL      "/wallpaper.mnv"
   #define SD_WALL_TMP  "/wallpaper.tmp"
   #define SD_BOOT      "/bootanim.mnv"
@@ -2252,39 +2237,21 @@ const uint32_t *vidTab = nullptr;        // tabel (offset, panjang) tiap frame, 
 bool     vidOK = false;
 
 #if HAVE_SD
-// ---------- v22.27/28: microSD (ESP32 biasa) / v22.45: LittleFS flash internal (C3, tanpa kartu fisik) ----------
+// ---------- v22.46: LittleFS (flash internal) - microSD fisik dihapus total dari firmware ini ----------
 // Kode pustaka wallpaper/animasi-boot di bawah/setelah ini (wpPath, wpList, wpMigrate, bleWpBegin, SdVid,
-// dst) semuanya ditulis memakai "SD.xxx(...)". Di C3 kita alihkan token "SD" itu jadi "LittleFS" lewat
-// makro preprocessor, supaya SELURUH kode itu kepakai ulang apa adanya - hanya sdBegin() (cara mount-nya
-// beda) yang punya dua versi terpisah di bawah.
-#if CONFIG_IDF_TARGET_ESP32C3
-  #include <LittleFS.h>
-  #define SD LittleFS
-  bool sdOK = false;
-  #define SDV_WIN 128
-
-  void sdBegin() {
-    sdOK = LittleFS.begin(true, "/littlefs", 10, "wplib");   // formatOnFail=true: partisi "wplib" otomatis diformat pas pertama kali dipakai
-    if (sdOK) Serial.printf("LittleFS: siap | %u/%u KB terpakai\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
-    else Serial.println("LittleFS: gagal mount (cek partisi \"wplib\" ada di partition table)");
-  }
-#else
-SPIClass sdSpi(HSPI);
-bool sdOK = false;                         // kartu terpasang & terbaca
+// dst) semuanya ditulis memakai "SD.xxx(...)" sejak dulu dipakai bareng kartu microSD fisik; token "SD"
+// itu sekarang dialihkan jadi "LittleFS" lewat makro preprocessor, supaya SELURUH kode itu kepakai ulang
+// apa adanya tanpa ditulis ulang, cuma sumber datanya sekarang selalu flash internal chip itu sendiri.
+#include <LittleFS.h>
+#define SD LittleFS
+bool sdOK = false;
 #define SDV_WIN 128                        // jendela tabel frame di RAM (128 frame = 1 KB)
 
 void sdBegin() {
-  sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  static const uint32_t hzTry[] = {SD_HZ, 10000000, 4000000, 1000000};   // v22.40: kabel jumper sering gagal di 20 MHz -> coba makin pelan
-  sdOK = false;
-  for (uint8_t i = 0; i < 4 && !sdOK; i++) {
-    if (i) SD.end();
-    sdOK = SD.begin(SD_CS, sdSpi, hzTry[i]);
-    if (sdOK) Serial.printf("SD: terbaca @ %u Hz | tipe %u | %u MB\n", (unsigned)hzTry[i], (unsigned)SD.cardType(), (unsigned)(SD.cardSize() / (1024ULL * 1024ULL)));
-  }
-  if (!sdOK) Serial.println("SD: tidak ada / gagal dibaca (pakai partisi flash) -- cek kabel, VCC 5V, format FAT32");
+  sdOK = LittleFS.begin(true, "/littlefs", 10, "wplib");   // formatOnFail=true: partisi "wplib" otomatis diformat pas pertama kali dipakai
+  if (sdOK) Serial.printf("LittleFS: siap | %u/%u KB terpakai\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+  else Serial.println("LittleFS: gagal mount (cek partisi \"wplib\" ada di partition table)");
 }
-#endif
 
 // Video di SD: "MNVIDEO2" (header 8 KB, maks 900 frame) atau "MNVIDEO3" (header = 16 + n*8 dibulatkan 4 KB, sampai 65535 frame).
 // Tabel (offset,panjang) tiap frame dibaca per jendela; hanya satu penyangga frame di RAM.
@@ -4561,11 +4528,7 @@ static void wpSendList(uint8_t tgt) {                              // v22.29: ki
   const uint16_t *sl = tgt ? btSlots : wpSlots;
   const uint8_t cnt = tgt ? btCount : wpCount;
   const uint16_t sel = tgt ? btSel : wpSel;
-#if CONFIG_IDF_TARGET_ESP32C3
-  uint32_t mb = sdOK ? (uint32_t)(LittleFS.totalBytes() / (1024ULL * 1024ULL)) : 0;   // v22.45: LittleFS tdk punya cardSize()
-#else
-  uint32_t mb = sdOK ? (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL)) : 0;
-#endif
+  uint32_t mb = sdOK ? (uint32_t)(LittleFS.totalBytes() / (1024ULL * 1024ULL)) : 0;   // v22.46: LittleFS tdk punya cardSize()
   if (mb > 65535) mb = 65535;
   uint8_t h[8] = {code, 0, (uint8_t)(sdOK ? 1 : 0), cnt, (uint8_t)(sel & 255), (uint8_t)(sel >> 8), (uint8_t)(mb & 255), (uint8_t)(mb >> 8)};
   mapChr->notify(h, 8);
