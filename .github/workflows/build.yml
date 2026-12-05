@@ -19,8 +19,6 @@ jobs:
         include:
           - name: esp32-classic
             fqbn: esp32:esp32:esp32
-          - name: esp32-s3
-            fqbn: esp32:esp32:esp32s3
           - name: esp32-c3
             fqbn: esp32:esp32:esp32c3
     steps:
